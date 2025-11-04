@@ -13,6 +13,7 @@ struct NotificationsView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var hasPendingRequests: Bool
     @State private var requests: [[String: Any]] = []
+    @State private var acceptedUsers: [String: Bool] = [:] // uid: didFollowBack
     private let db = Firestore.firestore()
 
     var body: some View {
@@ -33,14 +34,13 @@ struct NotificationsView: View {
             .padding()
             .background(Color(.systemGray6))
 
-            // 📬 Content Area
             if requests.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "tray")
                         .font(.system(size: 45))
                         .foregroundColor(.gray.opacity(0.6))
                         .padding(.top, 60)
-                    Text("No new follow requests")
+                    Text("You have no requests at the moment 🙂")
                         .font(.headline)
                         .foregroundColor(.gray)
                 }
@@ -54,6 +54,7 @@ struct NotificationsView: View {
                     ) {
                         ForEach(requests.indices, id: \.self) { i in
                             let user = requests[i]
+                            let uid = user["uid"] as? String ?? ""
                             HStack {
                                 // Profile Picture
                                 AsyncImage(url: URL(string: user["photoURL"] as? String ?? "")) { img in
@@ -78,12 +79,27 @@ struct NotificationsView: View {
 
                                 Spacer()
 
-                                // Accept Button
-                                Button("Accept") {
-                                    acceptRequest(user)
+                                // Button logic
+                                if acceptedUsers[uid] == nil {
+                                    Button("Accept") {
+                                        acceptRequest(user)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .font(.caption)
+                                } else if acceptedUsers[uid] == false {
+                                    Button("Follow Back") {
+                                        followBack(user)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(.blue)
+                                    .font(.caption)
+                                } else if acceptedUsers[uid] == true {
+                                    Button("Following") { }
+                                        .buttonStyle(.bordered)
+                                        .tint(.gray)
+                                        .font(.caption)
+                                        .disabled(true)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .font(.caption)
                             }
                             .padding(.vertical, 4)
                         }
@@ -93,20 +109,28 @@ struct NotificationsView: View {
             }
         }
         .onAppear { fetchRequests() }
+        .onDisappear {
+            // Clear when leaving Notifications
+            requests.removeAll()
+            acceptedUsers.removeAll()
+            hasPendingRequests = false
+        }
         .navigationBarBackButtonHidden(true)
     }
 
-    // MARK: - Firestore Logic
+    // MARK: - Fetch Requests
     private func fetchRequests() {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         db.collection("users").document(uid).getDocument { snap, _ in
             if let data = snap?.data(),
                let reqIDs = data["follow_requests"] as? [String],
                !reqIDs.isEmpty {
-                db.collection("users").whereField("uid", in: reqIDs).getDocuments { snap2, _ in
-                    requests = snap2?.documents.map { $0.data() } ?? []
-                    hasPendingRequests = !requests.isEmpty
-                }
+                db.collection("users")
+                    .whereField("uid", in: reqIDs)
+                    .getDocuments { snap2, _ in
+                        requests = snap2?.documents.map { $0.data() } ?? []
+                        hasPendingRequests = !requests.isEmpty
+                    }
             } else {
                 requests = []
                 hasPendingRequests = false
@@ -114,6 +138,7 @@ struct NotificationsView: View {
         }
     }
 
+    // MARK: - Accept Request
     private func acceptRequest(_ user: [String: Any]) {
         guard let currentUID = Auth.auth().currentUser?.uid,
               let requesterUID = user["uid"] as? String else { return }
@@ -121,7 +146,7 @@ struct NotificationsView: View {
         let userRef = db.collection("users").document(currentUID)
         let requesterRef = db.collection("users").document(requesterUID)
 
-        // ✅ Update Firestore
+        // ✅ Update Firestore relationships
         userRef.updateData([
             "followers": FieldValue.arrayUnion([requesterUID]),
             "follow_requests": FieldValue.arrayRemove([requesterUID])
@@ -130,9 +155,27 @@ struct NotificationsView: View {
             "following": FieldValue.arrayUnion([currentUID])
         ])
 
-        // ✅ Update UI instantly
-        requests.removeAll(where: { ($0["uid"] as? String) == requesterUID })
-        hasPendingRequests = !requests.isEmpty
+        // ✅ Show “Follow Back” after accepting
+        acceptedUsers[requesterUID] = false
+    }
+
+    // MARK: - Follow Back
+    private func followBack(_ user: [String: Any]) {
+        guard let currentUID = Auth.auth().currentUser?.uid,
+              let otherUID = user["uid"] as? String else { return }
+
+        let userRef = db.collection("users").document(currentUID)
+        let otherRef = db.collection("users").document(otherUID)
+
+        userRef.updateData([
+            "following": FieldValue.arrayUnion([otherUID])
+        ])
+        otherRef.updateData([
+            "followers": FieldValue.arrayUnion([currentUID])
+        ])
+
+        // ✅ Update state visually
+        acceptedUsers[otherUID] = true
     }
 }
 
