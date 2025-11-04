@@ -53,37 +53,37 @@ struct FeedView: View {
                     .padding(.horizontal)
                     .padding(.top, 10)
                 }
-                .refreshable {
-                    fetchFeeds()
-                }
+                .refreshable { fetchFeeds() }
             }
             .navigationTitle("Feed")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    VStack {
-                        Spacer(minLength: 100) // 👈 lowers the icon slightly to align with “Feed”
-                        Button(action: { showNotifications = true }) {
-                            ZStack(alignment: .topTrailing) {
-                                Image(systemName: "tray.fill") // 📬 mailbox icon
-                                    .font(.system(size: 18))
-                                    .foregroundColor(.primary)
-                                    .padding(.top, 2) // slight offset for balance
+                    Button(action: { showNotifications = true }) {
+                        ZStack(alignment: .topTrailing) {
+                            // 📬 Mailbox icon
+                            Image(systemName: "tray.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(.primary)
+                                .padding(.top, 3) // 👈 slight downward shift for alignment
 
-                                if hasPendingRequests {
-                                    Circle()
-                                        .fill(Color.red)
-                                        .frame(width: 8, height: 8)
-                                        .offset(x: 6, y: -4)
-                                }
+                            // 🔴 Red dot when there are requests
+                            if hasPendingRequests {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                    .offset(x: 6, y: -4)
                             }
                         }
-                        .accessibilityLabel("Notifications")
                     }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle()) // ensures full tap area
+                    .accessibilityLabel("Notifications")
                 }
             }
-            .navigationDestination(isPresented: $showNotifications) {
-                NotificationsView(hasPendingRequests: $hasPendingRequests)
-            }
+            .background(
+                NavigationLink("", destination: NotificationsView(hasPendingRequests: $hasPendingRequests), isActive: $showNotifications)
+                    .opacity(0)
+            )
             .onAppear {
                 fetchFeeds()
                 listenForFollowRequests()
@@ -96,8 +96,8 @@ struct FeedView: View {
         }
     }
 
-    // MARK: - Listen for Follow Requests
-    func listenForFollowRequests() {
+    // MARK: - Follow Requests Listener
+    private func listenForFollowRequests() {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         db.collection("users").document(uid).addSnapshotListener { snapshot, _ in
             if let data = snapshot?.data(),
@@ -108,31 +108,31 @@ struct FeedView: View {
     }
 
     // MARK: - Fetch Feeds
-    func fetchFeeds() {
+    private func fetchFeeds() {
         guard let uid = Auth.auth().currentUser?.uid else { return }
 
-        // 🔹 Fetch global feed
+        // 🔹 Global feed
         db.collection("feed")
             .order(by: "timestamp", descending: true)
-            .getDocuments { snapshot, error in
+            .getDocuments { snapshot, _ in
                 if let docs = snapshot?.documents {
                     globalFeed = docs.map { RunActivity(id: $0.documentID, data: $0.data()) }
                 }
             }
 
-        // 🔹 Fetch personal feed
+        // 🔹 Personal feed
         db.collection("users").document(uid)
             .collection("activities")
             .order(by: "timestamp", descending: true)
-            .getDocuments { snapshot, error in
+            .getDocuments { snapshot, _ in
                 if let docs = snapshot?.documents {
                     myFeed = docs.map { RunActivity(id: $0.documentID, data: $0.data()) }
                 }
             }
     }
 
-    // MARK: - Delete Run (only in Me section)
-    func deleteActivity(_ activity: RunActivity) {
+    // MARK: - Delete Run
+    private func deleteActivity(_ activity: RunActivity) {
         guard let uid = Auth.auth().currentUser?.uid else { return }
 
         db.collection("users").document(uid)
@@ -141,21 +141,11 @@ struct FeedView: View {
                 if let error = error {
                     print("❌ Failed to delete from user log:", error.localizedDescription)
                 } else {
-                    print("✅ Deleted from user log")
-
-                    // Delete from feed
                     db.collection("feed")
                         .whereField("timestamp", isEqualTo: activity.timestamp)
-                        .getDocuments { snapshot, error in
-                            if let docs = snapshot?.documents {
-                                for doc in docs {
-                                    doc.reference.delete()
-                                }
-                                print("✅ Deleted from feed")
-                            }
+                        .getDocuments { snapshot, _ in
+                            snapshot?.documents.forEach { $0.reference.delete() }
                         }
-
-                    // Remove locally
                     myFeed.removeAll { $0.id == activity.id }
                 }
             }

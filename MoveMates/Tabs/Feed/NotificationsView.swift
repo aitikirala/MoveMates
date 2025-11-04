@@ -13,8 +13,6 @@ struct NotificationsView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var hasPendingRequests: Bool
     @State private var requests: [[String: Any]] = []
-    @State private var showFollowRequests = false
-
     private let db = Firestore.firestore()
 
     var body: some View {
@@ -36,47 +34,65 @@ struct NotificationsView: View {
             .background(Color(.systemGray6))
 
             // 📬 Content Area
-            VStack(spacing: 20) {
-                Button(action: { showFollowRequests = true }) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Follow Requests")
-                                .font(.headline)
-                                .foregroundColor(.primary)
-                            Text("\(requests.count)")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
+            if requests.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 45))
+                        .foregroundColor(.gray.opacity(0.6))
+                        .padding(.top, 60)
+                    Text("No new follow requests")
+                        .font(.headline)
+                        .foregroundColor(.gray)
+                }
+                Spacer()
+            } else {
+                List {
+                    Section(header:
+                        Text("Follow Requests")
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                    ) {
+                        ForEach(requests.indices, id: \.self) { i in
+                            let user = requests[i]
+                            HStack {
+                                // Profile Picture
+                                AsyncImage(url: URL(string: user["photoURL"] as? String ?? "")) { img in
+                                    img.resizable()
+                                        .scaledToFill()
+                                        .frame(width: 45, height: 45)
+                                        .clipShape(Circle())
+                                } placeholder: {
+                                    Circle()
+                                        .fill(Color.gray.opacity(0.3))
+                                        .frame(width: 45, height: 45)
+                                }
+
+                                // Username + Email
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(user["username"] as? String ?? "User")
+                                        .font(.subheadline)
+                                    Text(user["email"] as? String ?? "")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+
+                                Spacer()
+
+                                // Accept Button
+                                Button("Accept") {
+                                    acceptRequest(user)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .font(.caption)
+                            }
+                            .padding(.vertical, 4)
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .foregroundColor(.gray)
                     }
-                    .padding()
-                    .frame(maxWidth: .infinity)
-                    .background(Color(.systemGray5))
-                    .cornerRadius(12)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.gray.opacity(0.2), lineWidth: 1)
-                    )
-                    .padding(.horizontal)
                 }
-
-                // Optional red indicator on card when new requests exist
-                if !requests.isEmpty {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 10, height: 10)
-                        .offset(x: 140, y: -60)
-                }
+                .listStyle(.insetGrouped)
             }
-
-            Spacer()
         }
         .onAppear { fetchRequests() }
-        .navigationDestination(isPresented: $showFollowRequests) {
-            FollowRequestsList(requests: $requests, hasPendingRequests: $hasPendingRequests)
-        }
         .navigationBarBackButtonHidden(true)
     }
 
@@ -96,6 +112,27 @@ struct NotificationsView: View {
                 hasPendingRequests = false
             }
         }
+    }
+
+    private func acceptRequest(_ user: [String: Any]) {
+        guard let currentUID = Auth.auth().currentUser?.uid,
+              let requesterUID = user["uid"] as? String else { return }
+
+        let userRef = db.collection("users").document(currentUID)
+        let requesterRef = db.collection("users").document(requesterUID)
+
+        // ✅ Update Firestore
+        userRef.updateData([
+            "followers": FieldValue.arrayUnion([requesterUID]),
+            "follow_requests": FieldValue.arrayRemove([requesterUID])
+        ])
+        requesterRef.updateData([
+            "following": FieldValue.arrayUnion([currentUID])
+        ])
+
+        // ✅ Update UI instantly
+        requests.removeAll(where: { ($0["uid"] as? String) == requesterUID })
+        hasPendingRequests = !requests.isEmpty
     }
 }
 

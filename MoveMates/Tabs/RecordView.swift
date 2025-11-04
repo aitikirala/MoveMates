@@ -5,13 +5,6 @@
 //  Created by Aarti Itikirala on 11/3/25.
 //
 
-//
-//  RecordView.swift
-//  MoveMates
-//
-//  Created by Aarti Itikirala on 11/3/25.
-//
-
 import SwiftUI
 import CoreLocation
 import MapKit
@@ -21,9 +14,9 @@ struct RecordView: View {
     @State private var timer: Timer?
     @State private var showSummary = false
     @State private var snapshotImage: UIImage?
+    @State private var showManualRun = false
 
     var body: some View {
-        // 👇 MUST be NavigationStack for programmatic navigation
         NavigationStack {
             VStack(spacing: 25) {
                 RouteMapView(manager: runManager)
@@ -90,8 +83,20 @@ struct RecordView: View {
                 Spacer()
             }
             .navigationTitle("Record Run")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(action: { showManualRun = true }) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundColor(.blue)
+                    }
+                    .accessibilityLabel("Add Manual Run")
+                }
+            }
+            .sheet(isPresented: $showManualRun) {
+                ManualRunEntryView()
+            }
             .onAppear { runManager.requestPermission() }
-            // 👇 Pushes the summary view after snapshot is ready
             .navigationDestination(isPresented: $showSummary) {
                 if let image = snapshotImage {
                     RunSummaryView(
@@ -121,9 +126,8 @@ struct RecordView: View {
         timer?.invalidate()
         timer = nil
 
-        print("🏁 Run Ended")
         takeMapSnapshot { image in
-            snapshotImage = image ?? UIImage(systemName: "map") // fallback image
+            snapshotImage = image ?? UIImage(systemName: "map")
             showSummary = true
         }
     }
@@ -132,7 +136,6 @@ struct RecordView: View {
     private func takeMapSnapshot(completion: @escaping (UIImage?) -> Void) {
         let options = MKMapSnapshotter.Options()
 
-        // ✅ Use a safe region even if runManager.region isn’t set
         if runManager.region.center.latitude == 0 {
             if let loc = runManager.locations.last {
                 options.region = MKCoordinateRegion(
@@ -149,9 +152,6 @@ struct RecordView: View {
 
         let snapshotter = MKMapSnapshotter(options: options)
         snapshotter.start { snapshot, error in
-            if let error = error {
-                print("⚠️ Snapshot failed: \(error.localizedDescription)")
-            }
             completion(snapshot?.image)
         }
     }
@@ -163,3 +163,4 @@ struct RecordView: View {
         return String(format: "%02d:%02d", minutes, seconds)
     }
 }
+
